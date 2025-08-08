@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Super Matt Bros – Mobile</title>
+<style>
+  html,body{margin:0;padding:0;background:#87CEEB;font-family:system-ui,Arial,Helvetica,sans-serif}
+  #wrap{display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px}
+  canvas{background:#87CEEB;image-rendering:pixelated;border:2px solid #222;max-width:98vw;height:auto;touch-action:none}
+  .hud{display:flex;gap:16px;font-weight:700;flex-wrap:wrap;justify-content:center}
+  .btns {display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+  button{padding:12px 14px;border:1px solid #222;background:#fff;cursor:pointer;border-radius:10px;font-size:16px}
+  button:active{transform:translateY(1px)}
+  .small{font-size:12px;color:#222;opacity:.85;text-align:center;max-width:680px}
+  #overlay{position:fixed;inset:0;background:rgba(0,0,0,.75);color:#fff;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;z-index:10}
+  #overlay button{background:#00d37f;border:none;color:#000;font-weight:800;padding:14px 18px;border-radius:12px}
+</style>
+</head>
+<body>
+<div id="overlay">
+  <div style="font-size:22px;font-weight:800">Super Matt Bros</div>
+  <div style="font-size:14px;opacity:.9;text-align:center;max-width:320px">Tap start to enable controls. On iPhone/iPad, this must open in Safari.</div>
+  <button id="startBtn">Tap to Start</button>
+</div>
+<div id="wrap">
+  <div class="hud">
+    <div>Score: <span id="score">0</span></div>
+    <div>Coins: <span id="coins">0</span></div>
+    <div>Lives: <span id="lives">3</span></div>
+    <div>World: 1-1</div>
+  </div>
+  <canvas id="game" width="960" height="540" tabindex="0" aria-label="Super Matt Bros"></canvas>
+  <div class="btns">
+    <button id="btnLeft">◀︎</button>
+    <button id="btnRight">▶︎</button>
+    <button id="btnJump">⤒ Jump</button>
+    <button id="btnDash">⚡ Dash</button>
+    <button id="btnRestart">↻</button>
+  </div>
+  <div class="small">Tip: In Safari, rotate to landscape. Use on-screen buttons if your keyboard isn't available.</div>
+</div>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const HUD = {
+  score: document.getElementById('score'),
+  coins: document.getElementById('coins'),
+  lives: document.getElementById('lives'),
+};
+const W = canvas.width, H = canvas.height;
+let camX = 0;
+const keys = {};
+const setKey=(k,v)=>{ keys[k]=v; };
+
+// Prevent scroll/zoom on iOS while playing
+['touchstart','touchmove','touchend','gesturestart'].forEach(evt=>{
+  document.addEventListener(evt, e=>{
+    if (e.target===canvas || e.target.closest('.btns')) e.preventDefault();
+  }, {passive:false});
+});
+
+function ensureFocus(){
+  try{ canvas.focus(); }catch(e){}
+}
+
+document.getElementById('startBtn').addEventListener('click', ()=>{
+  document.getElementById('overlay').style.display='none';
+  ensureFocus();
+});
+
+onkeydown = e=>{
+  if (['ArrowLeft','ArrowRight','ArrowUp',' ','Shift','KeyA','KeyD','KeyW','KeyX','KeyR'].includes(e.code)) e.preventDefault();
+  setKey(e.code,true);
+}
+onkeyup = e=> setKey(e.code,false);
+
+// Mobile buttons
+function bindBtn(id, downCode){
+  const b = document.getElementById(id);
+  if(!b) return;
+  b.addEventListener('pointerdown',()=>{ setKey(downCode,true); ensureFocus(); });
+  b.addEventListener('pointerup',()=>{ setKey(downCode,false); });
+  b.addEventListener('pointercancel',()=>{ setKey(downCode,false); });
+}
+bindBtn('btnLeft','ArrowLeft');
+bindBtn('btnRight','ArrowRight');
+bindBtn('btnJump','Space');
+bindBtn('btnDash','Shift');
+bindBtn('btnRestart','KeyR');
+
+const TS = 48;
+const COLORS = {
+  sky: '#87CEEB',
+  ground: '#7c4f2f',
+  brick: '#b85',
+  pipe: '#0a8a3b',
+  coin: '#ffd93b',
+  q: '#ff9933',
+  enemy: '#8b2e2e',
+  player: '#ff2f6d',
+  flag: '#2e8b57',
+  flagTop: '#fff',
+  lava: '#e74c3c'
+};
+
+function makeLevel1(){
+  const plats = [];
+  const coins = [];
+  const boxes = [];
+  const enemies = [];
+  const hazards = [];
+  const springs = [];
+  plats.push({x:0,y:H-TS,w:5000,h:TS,type:'ground'});
+  plats.push({x: 400, y:H-TS*2, w:TS*2, h:TS, type:'brick'});
+  plats.push({x: 700, y:H-TS*3, w:TS*2, h:TS, type:'brick'});
+  plats.push({x: 950, y:H-TS*4, w:TS*2, h:TS, type:'brick'});
+  plats.push({x: 1200, y:H-TS*3, w:TS*2, h:TS, type:'brick'});
+  boxes.push({x: 600, y:H-TS*5, item:'coin', hit:false});
+  boxes.push({x: 648, y:H-TS*5, item:'mushroom', hit:false});
+  boxes.push({x: 696, y:H-TS*5, item:'coin', hit:false});
+  plats.push({x: 1550, y:H-TS*2, w:TS, h:TS*2, type:'pipe'});
+  plats.push({x: 2100, y:H-TS*3, w:TS*1.2, h:TS*3, type:'pipe'});
+  for(let i=0;i<6;i++) coins.push({x: 500+i*32, y:H-TS*3 - i*4, take:false});
+  for(let i=0;i<5;i++) coins.push({x: 1400+i*28, y:H-TS*5 + Math.sin(i)*10, take:false});
+  enemies.push(makeEnemy(820,H-TS*2-32, 0.7));
+  enemies.push(makeEnemy(1320,H-TS*4-32, 0.8));
+  enemies.push(makeEnemy(1700,H-TS*2-32, 0.9));
+  enemies.push(makeEnemy(2350,H-TS*3-32, 0.9));
+  hazards.push({x: 2600, y:H-TS, w: TS*3, h: TS, type:'lava'});
+  springs.push({x: 2800, y:H-TS-12, w:36, h:12, pow:16, t:0});
+  for(let i=0;i<6;i++){
+    plats.push({x: 3100+i*TS, y:H-TS*(i+1), w:TS, h:TS*(i+1), type:'brick'});
+  }
+  const flag = {x: 3500, y: H-TS*7, h: TS*7, w: 8};
+  const checkpoints = [
+    {x: 1200, reached:false},
+    {x: 2500, reached:false},
+  ];
+  return {plats, coins, boxes, enemies, hazards, springs, flag, checkpoints, length: 3800};
+}
+
+function makeEnemy(x,y,speed){
+  return {x,y,w:36,h:36, vx:speed, dir:1, alive:true, onGround:false};
+}
+
+const G = 0.8;
+const FRICTION = 0.82;
+const MAX_VX = 6;
+const JUMP_V = -15;
+const DASH_V = 12;
+
+const player = {
+  x: 60, y: H-TS-40, w: 32, h: 40,
+  vx: 0, vy: 0,
+  onGround: false,
+  lives: 3,
+  coins: 0,
+  score: 0,
+  big: false,
+  dashing: false,
+  dashT: 0,
+  spawnX: 60, spawnY: H-TS-40
+};
+
+let level = makeLevel1();
+let gameOver = false;
+let victory = false;
+
+function resetAtCheckpoint(){
+  player.x = player.spawnX;
+  player.y = player.spawnY;
+  player.vx = 0; player.vy = 0;
+  player.onGround = false;
+  player.dashing = false;
+  player.dashT = 0;
+}
+
+function die(){
+  if (gameOver) return;
+  player.lives--;
+  updateHUD();
+  if (player.lives < 0){
+    gameOver = true;
+    setTimeout(()=>{ alert('Game Over!'); hardReset(); }, 10);
+    return;
+  }
+  resetAtCheckpoint();
+}
+
+function hardReset(){
+  level = makeLevel1();
+  gameOver = false;
+  victory = false;
+  player.x = 60; player.y = H-TS-40;
+  player.vx=player.vy=0;
+  player.onGround=false;
+  player.lives=3; player.coins=0; player.score=0; player.big=false;
+  player.spawnX = 60; player.spawnY = H-TS-40;
+  updateHUD();
+}
+
+function updateHUD(){
+  HUD.score.textContent = Math.max(0,Math.floor(player.score));
+  HUD.coins.textContent = player.coins;
+  HUD.lives.textContent = Math.max(0,player.lives);
+}
+
+function AABB(a,b){
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function collidePlatforms(rect, dx, dy){
+  const out = {x: rect.x+dx, y: rect.y+dy, onGround:false};
+  rect.x += dx;
+  for(const p of level.plats){
+    if (!AABB(rect,p)) continue;
+    if (dx>0) rect.x = p.x - rect.w; else rect.x = p.x + p.w;
+  }
+  rect.y += dy;
+  for(const p of level.plats){
+    if (!AABB(rect,p)) continue;
+    if (dy>0){ rect.y = p.y - rect.h; out.onGround = true; }
+    else { rect.y = p.y + p.h; }
+  }
+  out.x = rect.x; out.y = rect.y;
+  return out;
+}
+
+let last = 0;
+function loop(ts){
+  const dt = (ts - last)/16.67;
+  last = ts;
+  if (gameOver || victory) { requestAnimationFrame(loop); return; }
+
+  const left = keys['ArrowLeft'] || keys['KeyA'];
+  const right = keys['ArrowRight'] || keys['KeyD'];
+  const jump = keys['Space'] || keys['ArrowUp'] || keys['KeyW'];
+  const dash = keys['Shift'] || keys['KeyX'];
+  if (keys['KeyR']) { resetAtCheckpoint(); keys['KeyR']=false; }
+
+  const accel = player.onGround ? 1.0 : 0.5;
+  if (left) player.vx -= accel;
+  if (right) player.vx += accel;
+  player.vx *= FRICTION;
+  player.vx = Math.max(-6, Math.min(6, player.vx));
+
+  if (jump && player.onGround){ player.vy = -15; player.onGround = false; }
+  if (!jump && player.vy < -4) player.vy = -4;
+  player.vy += 0.8;
+
+  if (dash && !player.dashing && Math.abs(player.vx)>1){
+    player.dashing = true; player.dashT = 10; player.vx += Math.sign(player.vx)*12;
+  }
+  if (player.dashing){ if(--player.dashT<=0) player.dashing=false; }
+
+  let next = collidePlatforms({x:player.x,y:player.y,w:player.w,h:player.h}, player.vx, 0);
+  player.x = next.x;
+  next = collidePlatforms({x:player.x,y:player.y,w:player.w,h:player.h}, 0, player.vy);
+  player.y = next.y;
+  player.onGround = next.onGround;
+  if (player.y > H) die();
+
+  for (const c of level.coins){
+    if (c.take) continue;
+    if (AABB(player, {x:c.x,y:c.y,w:18,h:18})) {
+      c.take = true; player.coins++; player.score += 100; updateHUD();
+    }
+  }
+
+  for (const b of level.boxes){
+    if (b.hit) continue;
+    const boxRect = {x:b.x, y:b.y, w:TS-4, h:TS-4};
+    if (player.vy < 0){
+      const head = {x:player.x+4, y:player.y-2, w:player.w-8, h:2};
+      if (AABB(head, boxRect)){
+        b.hit = true;
+        if (b.item==='coin'){ player.coins++; player.score += 100; }
+        else if (b.item==='mushroom'){ player.big = true; player.h = 56; player.score += 250; }
+        updateHUD();
+      }
+    }
+  }
+
+  for (const e of level.enemies){
+    if (!e.alive) continue;
+    e.vx = e.dir * 1.2;
+    e.x += e.vx;
+    let onPlat = false, blocked = false;
+    for (const p of level.plats){
+      if (e.y + e.h === p.y && e.x+e.w>p.x && e.x<p.x+p.w) onPlat = true;
+      if (AABB(e,p)) blocked = true;
+    }
+    if (!onPlat || blocked){ e.dir *= -1; e.x += e.dir*2; }
+    if (AABB(player,e)){
+      if (player.vy > 2){ e.alive = false; player.vy = -10; player.score += 200; updateHUD(); }
+      else {
+        if (player.big){ player.big=false; player.h=40; player.vx = -Math.sign(e.vx)*6; player.vy=-8; }
+        else { die(); break; }
+      }
+    }
+  }
+
+  for (const hz of level.hazards){
+    if (AABB(player, hz)) die();
+  }
+
+  for (const s of level.springs){
+    const r = {x:s.x, y:s.y, w:s.w, h:s.h};
+    if (AABB(player, r) && player.onGround){ player.vy = -s.pow; s.t = 8; }
+    if (s.t>0) s.t--;
+  }
+
+  for (const cp of level.checkpoints){
+    if (!cp.reached && player.x > cp.x){
+      cp.reached = true; player.spawnX = cp.x; player.spawnY = H-TS-40;
+    }
+  }
+
+  if (player.x + player.w > level.flag.x && player.y < H-TS){
+    victory = true;
+    player.score += 1000 + player.coins*10;
+    updateHUD();
+    setTimeout(()=>{ alert('🏁 You win! Score: '+player.score); hardReset(); }, 10);
+  }
+
+  camX = Math.max(0, Math.min(level.length - W + 200, player.x - W*0.35));
+  draw();
+  requestAnimationFrame(loop);
+}
+
+function draw(){
+  ctx.fillStyle = COLORS.sky;
+  ctx.fillRect(0,0,W,H);
+  ctx.save();
+  ctx.translate(-camX,0);
+  for (const p of level.plats){
+    ctx.fillStyle = (p.type==='ground')?COLORS.ground:(p.type==='pipe')?COLORS.pipe:COLORS.brick;
+    ctx.fillRect(p.x, p.y, p.w, p.h);
+    if (p.type==='pipe'){
+      ctx.fillStyle = '#0f5'; ctx.fillRect(p.x-2, p.y-18, p.w+4, 18);
+    }
+  }
+  for (const hz of level.hazards){
+    if (hz.type==='lava'){
+      ctx.fillStyle = COLORS.lava; ctx.fillRect(hz.x, hz.y, hz.w, hz.h);
+      ctx.fillStyle = '#fff5';
+      for(let i=0;i<hz.w;i+=12){
+        ctx.fillRect(hz.x+i, hz.y-2 + Math.sin((i+performance.now()/80)/10)*2, 10, 2);
+      }
+    }
+  }
+  for (const b of level.boxes){
+    ctx.fillStyle = b.hit ? '#caa' : COLORS.q;
+    ctx.fillRect(b.x, b.y, TS-4, TS-4);
+    if (!b.hit){ ctx.fillStyle = '#fff'; ctx.fillText('?', b.x+TS/2-4, b.y+TS/2); }
+  }
+  for (const c of level.coins){
+    if (c.take) continue;
+    ctx.fillStyle = COLORS.coin;
+    const r = 9 + Math.sin(performance.now()/180 + c.x)*1.5;
+    ctx.beginPath(); ctx.ellipse(c.x+9, c.y+9, r, 9, 0, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#fff8'; ctx.fillRect(c.x+6, c.y+4, 3, 10);
+  }
+  for (const e of level.enemies){
+    if (!e.alive) continue;
+    ctx.fillStyle = COLORS.enemy; ctx.fillRect(e.x, e.y, e.w, e.h);
+    ctx.fillStyle = '#000';
+    ctx.fillRect(e.x+8, e.y+10, 6, 6); ctx.fillRect(e.x+22, e.y+10, 6, 6);
+  }
+  for (const s of level.springs){
+    ctx.fillStyle = '#555'; ctx.fillRect(s.x, s.y, s.w, s.h);
+    if (s.t>0){ ctx.fillStyle = '#aaa'; ctx.fillRect(s.x, s.y-6, s.w, 6); }
+  }
+  const f = level.flag;
+  ctx.fillStyle = COLORS.flag; ctx.fillRect(f.x, f.y, f.w, f.h);
+  ctx.fillStyle = COLORS.flagTop;
+  ctx.beginPath(); ctx.moveTo(f.x+f.w, f.y+20); ctx.lineTo(f.x+f.w+40, f.y+30); ctx.lineTo(f.x+f.w, f.y+40); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = player.dashing ? '#fff' : COLORS.player;
+  ctx.fillRect(player.x, player.y, player.w, player.h);
+  ctx.fillStyle = '#000';
+  ctx.fillRect(player.x+8, player.y+10, 4, 6); ctx.fillRect(player.x+20, player.y+10, 4, 6);
+  ctx.globalAlpha = 0.15; ctx.fillStyle = '#000'; ctx.fillRect(player.x, H-4, player.w, 4); ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+updateHUD();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
